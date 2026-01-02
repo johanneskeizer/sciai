@@ -1,0 +1,53 @@
+# Create .gitignore
+cat > .gitignore << 'EOF'
+# Python
+__pycache__/
+*.py[cod]
+*.pyc
+.Python
+.venv/
+venv/
+ENV/
+
+# Sensitive data
+*.db
+*.sqlite
+config.toml
+config.yaml
+config.py
+!config.toml.example
+!config.yaml.example
+.env
+
+# Large model files
+*.safetensors
+*.bin
+models/*/pytorch_model.bin
+
+# Temporary
+legacy/
+buffer/
+tmp/
+aarchive/
+_documents
+
+
+# OS
+.DS_Store
+
+# Weaviate
+weaviate_data/
+
+# Logs
+logs/
+*.log
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# Archives
+archive/
+*.zip
+*.tar.gz
+

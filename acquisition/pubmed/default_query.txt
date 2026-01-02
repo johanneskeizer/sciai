@@ -1,0 +1,1 @@
+(("Parkinson's  disease" OR "parkinsonism" OR  "Movement Disorders")  ) AND (("1991/01/01"[Date - Publication] : "1996/12/31"[Date - Publication]))

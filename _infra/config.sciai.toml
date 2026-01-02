@@ -1,0 +1,272 @@
+# SciAI Configuration
+# Scientific Literature Analysis & Knowledge Base System
+# 
+# This config file contains non-sensitive configuration.
+# Secrets (API keys, passwords) go in .env file at suite root.
+
+[app]
+name = "sciai"
+version = "1.0.0"
+description = "Scientific literature analysis for Parkinson's Disease research"
+
+[paths]
+# Base data directory for SciAI
+data_root = "/ai/data/"
+
+# Derived paths (use ${paths.data_root} for substitution)
+harvest_root = "${paths.data_root}/harvest"
+fulltext_root = "${paths.data_root}/harvest/fulltext"
+analysis_root = "${paths.data_root}/analysis"
+visualization_root = "${paths.data_root}/viz"
+
+# Models directory (shared across suite)
+models_root = "/ai/opt/models"
+
+# Temporary/scratch space
+temp_root = "/tmp/sciai"
+
+[database]
+# Database name (actual DSN with credentials in .env as PG_DSN_SCIAI)
+name = "sciai"
+
+# Schemas used
+schemas = ["pubmed", "ops", "provenance", "docs"]
+
+# Connection pool settings
+pool_min_size = 2
+pool_max_size = 10
+connection_timeout = 30
+
+[weaviate]
+# Weaviate URL and credentials in .env (WEAVIATE_URL, WEAVIATE_API_KEY)
+
+# Primary collection/class name
+class_name = "SciAI_Papers"
+
+# Batch processing
+batch_size = 100
+batch_dynamic = true  # Adjust batch size based on object size
+
+# Vector index settings
+vector_index_type = "hnsw"
+vector_cache_max_objects = 500000
+
+# Text processing
+tokenization = "word"
+vectorizer = "none"  # We provide vectors manually
+
+[models]
+# Embedding model selection
+# Options: 
+#   - "all-mpnet-base-v2" (general purpose, 768 dim)
+#   - "S-PubMedBert-MS-MARCO" (biomedical, 768 dim)
+embedding_model = "S-PubMedBert-MS-MARCO"
+embedding_dim = 768
+embedding_device = "cuda"  # or "cpu"
+
+# LLM settings
+llm_default = "deepseek"  # or "openai", "anthropic"
+llm_temperature = 0.1
+llm_max_tokens = 4000
+
+# Classification model (for fulltext classification)
+classifier_model = "distilbert-base-uncased"  # TODO: specify actual model
+
+[acquisition]
+# PubMed acquisition settings
+default_query_file = "acquisition/pubmed/default_query.txt"
+batch_size = 1000
+max_workers = 4
+
+# Rate limiting
+pubmed_api_delay = 0.34  # ~3 requests/second (NCBI guideline)
+retry_max_attempts = 3
+retry_delay = 2  # seconds
+
+[acquisition.fulltext]
+# Fulltext acquisition settings
+storage_root = "${paths.fulltext_root}"
+max_candidates_per_paper = 10
+max_strategies_per_paper = 5
+max_content_size = 52428800  # 50 MB
+
+# HTTP settings
+user_agent = "SciAI-Fulltext/1.0 (+https://sciai.eu)"
+timeout_connect = 10
+timeout_read = 30
+max_redirects = 10
+
+# Classification thresholds
+html_min_length = 5000  # chars for fulltext_html
+pdf_min_length = 200    # chars for fulltext_pdf
+
+# Strategy configuration (API keys in .env)
+strategies_enabled = [
+    "pmc",
+    "openalex", 
+    "unpaywall",
+    "crossref",
+    "core",
+    "preprints",
+    "publishers"
+]
+
+[processing]
+# Text normalization
+normalize_unicode = true
+remove_special_chars = false
+lowercase = false
+
+# Chunking settings
+chunk_method = "section"  # or "fixed", "semantic"
+chunk_size = 512  # tokens
+chunk_overlap = 50  # tokens
+preserve_sentences = true
+
+# Section detection
+detect_sections = true
+section_headers = [
+    "abstract",
+    "introduction", 
+    "methods",
+    "results",
+    "discussion",
+    "conclusion",
+    "references"
+]
+
+[processing.embedding]
+# Embedding generation
+batch_size = 32
+normalize_vectors = true
+show_progress = true
+
+# GPU settings
+use_gpu = true
+gpu_memory_fraction = 0.8
+
+[analysis]
+# Clustering settings
+cluster_method = "hdbscan"  # or "kmeans", "hierarchical"
+min_cluster_size = 5
+min_samples = 3
+
+# Similarity search
+similarity_metric = "cosine"
+top_k_default = 10
+
+# UMAP visualization
+umap_n_neighbors = 15
+umap_min_dist = 0.1
+umap_n_components = 2
+
+[retrieval]
+# RAG settings
+retrieval_method = "hybrid"  # "vector", "keyword", "hybrid"
+vector_weight = 0.7
+keyword_weight = 0.3
+
+# Query expansion
+expand_with_mesh = true
+mesh_depth = 1  # levels to traverse in MeSH tree
+
+# Reranking
+use_reranker = false
+reranker_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+# Response generation
+max_context_chunks = 10
+context_window = 8000  # tokens
+
+[prompts]
+# Prompt management
+prompts_file = "retrieval/prompts.json"
+
+# Default system prompts
+system_prompt_rag = """You are a scientific assistant specializing in Parkinson's Disease research. 
+Provide accurate, evidence-based answers citing the provided sources."""
+
+system_prompt_analysis = """You are analyzing scientific literature for research purposes.
+Extract key findings, methodologies, and conclusions. confront the findings from the context with your general knowledge. Poimt out contradictions. Try to find developments to  new knowledge"""
+
+[mesh]
+# MeSH vocabulary settings
+use_mesh = true
+mesh_file = "${paths.data_root}/mesh/desc2023.xml"  # TODO: update year
+mesh_update_check = true
+
+# MeSH filtering for PD research
+preferred_descriptors = [
+    "Parkinson Disease",
+    "Dopamine",
+    "Substantia Nigra",
+    "Lewy Bodies",
+    "Alpha-Synuclein",
+    "Neurodegeneration"
+]
+
+[logging]
+# Logging configuration
+level = "INFO"  # DEBUG, INFO, WARNING, ERROR
+format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+file = "${paths.data_root}/logs/sciai.log"
+rotation = "1 day"
+retention = "30 days"
+
+# Component-specific log levels
+[logging.levels]
+acquisition = "INFO"
+processing = "INFO"
+analysis = "INFO"
+retrieval = "DEBUG"
+
+[performance]
+# Performance tuning
+enable_caching = true
+cache_dir = "${paths.temp_root}/cache"
+cache_ttl = 3600  # seconds
+
+# Parallel processing
+max_parallel_workers = 4
+chunk_parallel = true
+
+[features]
+# Feature flags
+enable_visualization = true
+enable_web_interface = false  # TODO: implement
+enable_api = false  # TODO: implement
+enable_notifications = false
+
+[export]
+# Export settings
+default_format = "json"  # json, csv, xlsx
+citation_style = "apa"  # apa, mla, chicago, nature
+
+# Report generation
+report_template = "templates/research_report.md"
+include_figures = true
+include_statistics = true
+
+[quality]
+# Quality control
+min_abstract_length = 50  # chars
+min_fulltext_length = 1000  # chars
+exclude_retractions = true
+exclude_preprints = false  # include preprints
+
+# Duplicate detection
+check_duplicates = true
+duplicate_threshold = 0.95  # cosine similarity
+
+[maintenance]
+# Maintenance tasks
+auto_backup = true
+backup_frequency = "daily"
+backup_retention_days = 30
+
+# Cleanup
+cleanup_temp_files = true
+cleanup_interval_days = 7
+ 
+
+

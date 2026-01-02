@@ -1,0 +1,33 @@
+[app]
+profile = "sciai"
+
+[db]
+# PLAIN psycopg2 DSN (note: *no* +psycopg2)
+url = "postgresql://jk:jmy_password@127.0.0.1:5432/sciai?options=-c%20search_path%3Dpubmed,public"
+
+
+[weaviate]
+url = "http://127.0.0.1:8080"
+api_key = ""
+class_meta = "PaperMeta"
+class_chunk = "PaperChunk"
+class_ClPA  ="ClPA"
+
+[embed]
+backend = "sbert"
+model = "pritamdeka/S-PubMedBert-MS-MARCO"
+normalize = true
+
+
+[chunking]
+target_tokens = 1500
+overlap_tokens = 200
+
+[vocab]
+use_mesh = true
+blacklist = ["Humans", "Parkinson Disease", "Aged"]  # for filtering or downweighting
+
+[paths]
+download_dir = "/ai/data/downloads"
+ 
+

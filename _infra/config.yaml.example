@@ -1,0 +1,67 @@
+paths:
+  input_dir: "~/projects/SciAI/SKF_App/collector"
+  output_dir: "~/projects/SciAI/SKF_App/output"
+  # optional: a local sqlite or postgres DSN if you want to log runs
+  runlog_db: null
+
+chunking:
+  target_tokens: 600   # ~400–700 is ok
+  stride_tokens: 100
+  tokenizer: "gpt-4o-mini"  # only used for approximating token counts
+
+models:
+  openai: "text-embedding-3-large"
+  biobert: "dmis-lab/biobert-base-cased-v1.1"   # ✅ BioBERT (encoder-only, HF Transformers)
+  pubmedbert: "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext"  # ✅ PubMedBERT
+  # optional later for literature clustering:
+  # specter2: "allenai/specter2_base"
+
+clustering:
+  umap:
+    n_neighbors: 15
+    min_dist: 0.1
+    random_state: 42
+  hdbscan:
+    min_cluster_size: 6
+    min_samples: 3
+    metric: "euclidean"
+  kmeans:
+    n_clusters: 8
+    random_state: 42
+
+namespaces:
+  - openai
+  - biobertpaths:
+  input_dir: "~/projects/SciAI/SKF_App/collector"
+  output_dir: "~/projects/SciAI/SKF_App/output"
+  # optional: a local sqlite or postgres DSN if you want to log runs
+  runlog_db: null
+
+chunking:
+  target_tokens: 600   # ~400–700 is ok
+  stride_tokens: 100
+  tokenizer: "gpt-4o-mini"  # only used for approximating token counts
+
+models:
+  openai: "text-embedding-3-large"
+  biobert: "dmis-lab/biobert-base-cased-v1.1"   # ✅ BioBERT (encoder-only, HF Transformers)
+  pubmedbert: "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext"  # ✅ PubMedBERT
+  # optional later for literature clustering:
+  # specter2: "allenai/specter2_base"
+
+clustering:
+  umap:
+    n_neighbors: 15
+    min_dist: 0.1
+    random_state: 42
+  hdbscan:
+    min_cluster_size: 6
+    min_samples: 3
+    metric: "euclidean"
+  kmeans:
+    n_clusters: 8
+    random_state: 42
+
+namespaces:
+  - openai
+  - biobert

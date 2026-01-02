@@ -1,0 +1,162 @@
+{
+  "websites": [
+    {
+      "name": "Michael J. Fox Foundation",
+      "url": "https://www.michaeljfox.org/news",
+      "type": "foundation",
+      "priority": 10,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": ".news-item, .article, .post, .card",
+        "title": "h2, h3, h4, .title, .entry-title",
+        "date": ".date, time, .post-date, .news-date",
+        "content": ".excerpt, .summary, .entry-content, p",
+        "link": "a"
+      }
+    },
+    {
+      "name": "Parkinson's Foundation",
+      "url": "https://www.parkinson.org/blog",
+      "type": "foundation",
+      "priority": 10,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": ".blog-post, article, .post, .card",
+        "title": "h1, h2, h3, .post-title, .entry-title",
+        "date": ".post-date, time, .date, .entry-date",
+        "content": ".post-content, .entry-content, .excerpt, p",
+        "link": "a"
+      }
+    },
+    {
+      "name": "American Parkinson Disease Association",
+      "url": "https://www.apdaparkinson.org/news/",
+      "type": "foundation",
+      "priority": 9,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": ".news-item, article, .post, .card",
+        "title": "h2, h3, .title, .entry-title",
+        "date": ".date, time, .post-date",
+        "content": ".excerpt, .summary, p",
+        "link": "a"
+      }
+    },
+    {
+      "name": "Parkinson's UK",
+      "url": "https://www.parkinsons.org.uk/news",
+      "type": "foundation",
+      "priority": 8,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": ".news-item, article, .card, .teaser",
+        "title": "h2, h3, .title, .teaser__title",
+        "date": ".date, time, .teaser__date",
+        "content": ".summary, .excerpt, .teaser__content, p",
+        "link": "a"
+      }
+    },
+    {
+      "name": "PubMed PD Latest",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/rss/search/1tP3O_8vLU3YL4PTzPhB6Syl2V7bR5cH/?limit=15",
+      "type": "research",
+      "priority": 9,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": "item",
+        "title": "title",
+        "date": "pubdate, date",
+        "content": "description",
+        "link": "link"
+      }
+    },
+    {
+      "name": "ClinicalTrials.gov PD",
+      "url": "https://clinicaltrials.gov/ct2/results/rss.xml?cond=Parkinson+Disease&count=20",
+      "type": "clinical_trials",
+      "priority": 8,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": "item",
+        "title": "title",
+        "date": "pubdate, date",
+        "content": "description",
+        "link": "link"
+      }
+    },
+    {
+      "name": "Medical News Today - PD",
+      "url": "https://www.medicalnewstoday.com/parkinsons-disease",
+      "type": "news",
+      "priority": 7,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": ".article-summary, .card, .post-preview, article",
+        "title": "h2, h3, .title, .article-title",
+        "date": ".date, time, .article-date",
+        "content": ".summary, .excerpt, p",
+        "link": "a"
+      }
+    },
+    {
+      "name": "Science Daily PD News",
+      "url": "https://www.sciencedaily.com/news/mind_brain/parkinson's_disease/",
+      "type": "news",
+      "priority": 7,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": ".latest-head, .story, .news-item, .latest-research",
+        "title": "h3, .headline, .title",
+        "date": ".date, time",
+        "content": ".summary, p",
+        "link": "a"
+      }
+    },
+    {
+      "name": "Davis Phinney Foundation",
+      "url": "https://www.davisphinneyfoundation.org/blog/",
+      "type": "foundation",
+      "priority": 7,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": ".post, article, .blog-item, .entry",
+        "title": "h2, .title, .entry-title",
+        "date": ".date, time, .post-date",
+        "content": ".excerpt, .entry-content, p",
+        "link": "a"
+      }
+    },
+    {
+      "name": "NIH NINDS PD Updates",
+      "url": "https://www.ninds.nih.gov/current-research/focus-disorders/focus-parkinsons-disease-research",
+      "type": "research",
+      "priority": 8,
+      "enabled": true,
+      "verify_ssl": true,
+      "selectors": {
+        "articles": ".news-item, .update, .announcement, article",
+        "title": "h2, h3, .title",
+        "date": ".date, time",
+        "content": ".content, .summary, p",
+        "link": "a"
+      }
+    }
+  ],
+  "settings": {
+    "batch_size": 50,
+    "request_timeout": 30,
+    "max_workers": 3,
+    "scrape_delay": 1.0,
+    "deepseek_enabled": true,
+    "auto_sync_to_weaviate": true
+  }
+}

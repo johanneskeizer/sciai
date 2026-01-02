@@ -1,0 +1,44 @@
+# Core dependencies 
+pydantic>=2
+python-dotenv>=1.0
+requests>=2.31
+tenacity>=9
+pandas>=2
+sqlalchemy>=2
+psycopg>=3.1
+weaviate-client>=4.4
+sentence-transformers>=2.2
+streamlit>=1.32
+
+# Document processing
+beautifulsoup4>=4.12
+lxml>=5
+readability-lxml>=0.8.1
+justext>=3
+pdfminer.six>=20231228
+
+# LLM providers
+openai>=1.43
+anthropic>=0.40.0
+deepseek-sdk>=0.1.0
+
+# Data science and ML
+numpy>=1.24
+scikit-learn>=1.3
+umap-learn>=0.5
+matplotlib>=3.7
+plotly>=5.17
+
+# Utilities
+tqdm>=4.66
+click>=8.1
+python-dateutil>=2.8
+PyYAML>=6.0
+
+# SciAI specific
+biopython>=1.81
+
+# text extraction from images and PDFs
+pytesseract>=0.3
+pdf2image>=1.17
+playwright>=1.47
