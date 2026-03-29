@@ -166,8 +166,33 @@ def parse_article(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[st
         elocs = article.get("ELocationID", [])
         if isinstance(elocs, list):
             for loc in elocs:
-                if isinstance(loc, dict) and loc.get("EIdType", "").lower() == "doi" and loc.get("_"):
-                    doi = str(loc["_"]).strip()
+                if isinstance(loc, dict):
+                    if loc.get("EIdType", "").lower() == "doi" and loc.get("_"):
+                        doi = str(loc["_"]).strip()
+                        break
+                elif isinstance(loc, str):
+                    loc_str = loc.strip()
+                    if re.match(r'^10\.\d{4,}/', loc_str):
+                        doi = loc_str
+                        break
+        # Fallback: check ArticleIdList in PubmedData
+        pubmed_data = payload.get("PubmedData", {}) or {}
+        id_list = pubmed_data.get("ArticleIdList", [])
+        if not doi:
+            if isinstance(id_list, list):
+                for aid in id_list:
+                    aid_str = str(aid).strip()
+                    if re.match(r'^10\.\d{4,}/', aid_str):
+                        doi = aid_str
+                        break
+
+        # Extract PMCID from ArticleIdList
+        pmcid = None
+        if isinstance(id_list, list):
+            for aid in id_list:
+                aid_str = str(aid).strip()
+                if re.match(r'^PMC\d+$', aid_str):
+                    pmcid = aid_str
                     break
 
         abstract = None
@@ -221,6 +246,12 @@ def parse_article(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[st
                     }
                 )
 
+        # Publication types
+        pub_type = None
+        ptl = article.get("PublicationTypeList")
+        if isinstance(ptl, list) and ptl:
+            pub_type = ptl
+
         mesh = _extract_mesh(med.get("MeshHeadingList"), pmid)
 
         paper = {
@@ -230,6 +261,8 @@ def parse_article(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[st
             "year": year,
             "doi": doi,
             "abstract": abstract,
+            "pmcid": pmcid,
+            "pub_type": pub_type,
         }
         return paper, authors, mesh
 
@@ -246,8 +279,33 @@ def parse_article(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[st
         elocs = doc.get("ELocationID", [])
         if isinstance(elocs, list):
             for loc in elocs:
-                if isinstance(loc, dict) and loc.get("EIdType", "").lower() == "doi" and loc.get("_"):
-                    doi = str(loc["_"]).strip()
+                if isinstance(loc, dict):
+                    if loc.get("EIdType", "").lower() == "doi" and loc.get("_"):
+                        doi = str(loc["_"]).strip()
+                        break
+                elif isinstance(loc, str):
+                    loc_str = loc.strip()
+                    if re.match(r'^10\.\d{4,}/', loc_str):
+                        doi = loc_str
+                        break
+
+        # Fallback: check ArticleIdList in BookDocument
+        book_id_list = doc.get("ArticleIdList", [])
+        if not doi:
+            if isinstance(book_id_list, list):
+                for aid in book_id_list:
+                    aid_str = str(aid).strip()
+                    if re.match(r'^10\.\d{4,}/', aid_str):
+                        doi = aid_str
+                        break
+
+        # Extract PMCID from ArticleIdList
+        pmcid = None
+        if isinstance(book_id_list, list):
+            for aid in book_id_list:
+                aid_str = str(aid).strip()
+                if re.match(r'^PMC\d+$', aid_str):
+                    pmcid = aid_str
                     break
 
         abstract = None
@@ -301,6 +359,12 @@ def parse_article(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[st
                     }
                 )
 
+        # Publication types
+        pub_type = None
+        ptl = doc.get("PublicationType")
+        if isinstance(ptl, list) and ptl:
+            pub_type = ptl
+
         mesh = _extract_mesh(doc.get("MeshHeadingList"), pmid)
 
         paper = {
@@ -310,10 +374,12 @@ def parse_article(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[st
             "year": year,
             "doi": doi,
             "abstract": abstract,
+            "pmcid": pmcid,
+            "pub_type": pub_type,
         }
         return paper, authors, mesh
 
-    return {"pmid": None, "title": None, "journal": None, "year": None, "doi": None, "abstract": None}, [], []
+    return {"pmid": None, "title": None, "journal": None, "year": None, "doi": None, "abstract": None, "pmcid": None}, [], []
 
 
 def main():
@@ -350,14 +416,16 @@ def main():
         if args.limit: SQL_SELECT_RAW += f" LIMIT {args.limit}"
 
     SQL_UPSERT_PAPER = f"""
-    INSERT INTO {schema}.papers (pmid, title, journal, year, doi, abstract)
-    VALUES (%(pmid)s, %(title)s, %(journal)s, %(year)s, %(doi)s, %(abstract)s)
+    INSERT INTO {schema}.papers (pmid, title, journal, year, doi, abstract, pmcid, pub_type)
+    VALUES (%(pmid)s, %(title)s, %(journal)s, %(year)s, %(doi)s, %(abstract)s, %(pmcid)s, %(pub_type)s)
     ON CONFLICT (pmid) DO UPDATE
       SET title    = EXCLUDED.title,
           journal  = EXCLUDED.journal,
           year     = EXCLUDED.year,
           doi      = EXCLUDED.doi,
-          abstract = EXCLUDED.abstract;
+          abstract = EXCLUDED.abstract,
+          pmcid    = COALESCE(EXCLUDED.pmcid, {schema}.papers.pmcid),
+          pub_type = COALESCE(EXCLUDED.pub_type, {schema}.papers.pub_type);
     """
 
     SQL_DEL_MESH = f"DELETE FROM {schema}.mesh WHERE pmid = %(pmid)s;"

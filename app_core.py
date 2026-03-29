@@ -20,6 +20,7 @@ settings = load_settings()
 LIB_ROOT = Path(__file__).resolve().parent
 APP_ROOT = Path(__file__).resolve().parent
 load_dotenv(APP_ROOT / ".env")  # apps/sciai/.env
+load_dotenv(APP_ROOT / "_infra" / ".env")  # API keys from infra
 
 REPO_ROOT = APP_ROOT.parents[1]
 PYTHON_BIN = os.environ.get("PYTHON_BIN", sys.executable)
@@ -249,7 +250,7 @@ def format_research_output(
 
 def save_research_output(content: str) -> Path:
     """Save research output to sciai-showroom   folder."""
-    library_dir = Path("/ai/johanneskeizer.com/content/sciai-showroom")
+    library_dir = Path(os.getenv("SCIAI_SHOWROOM_DIR", "/ai/johanneskeizer.com/content/sciai-showroom"))
     library_dir.mkdir(parents=True, exist_ok=True)
 
     timestamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
@@ -500,7 +501,7 @@ elif panel == "Ingest":
 
     with st.expander("Embedding", expanded=True):
         embed_limit = st.number_input("Embed limit", min_value=0, value=1000, help="Max chunks to embed this run (0 = no limit)")
-        embed_batch = st.number_input("Embed batch", min_value=1, value=128, help="Batch size for SentenceTransformer encode()")
+        embed_batch = st.number_input("Embed batch", min_value=1, value=32, help="Batch size for SentenceTransformer encode() (32 safe for RTX 4050 6GB)")
         if st.button("Embed chunks", use_container_width=True):
             args = [
                 PYTHON_BIN,
@@ -508,13 +509,11 @@ elif panel == "Ingest":
                 "ingestion.runner",
                 "--stage",
                 "embed",
-                "--embed-limit",
-                str(int(embed_limit)),
                 "--embed-batch",
                 str(int(embed_batch)),
             ]
-            if int(embed_limit) <= 0:
-                args = args[:-4]  # drop limit/batch when zero to keep defaults
+            if int(embed_limit) > 0:
+                args.extend(["--embed-limit", str(int(embed_limit))])
             rc, out = run(args)
             status(rc==0, "Embeddings produced", out)
 
@@ -693,7 +692,7 @@ elif panel == "Metadata":
             if st.button("Vectorize Abstracts", use_container_width=True, help="Generate embeddings for new abstracts"):
                 rc, out = run([
                     PYTHON_BIN,
-                    str(APP_ROOT / "MDMng/metadata_vectorization.py")
+                    str(APP_ROOT / "metadata/metadata_vectorization.py")
                 ])
                 status(rc==0, "Abstract Vectorization Complete", out)
 
@@ -701,7 +700,7 @@ elif panel == "Metadata":
             if st.button("Normalize Authors", use_container_width=True, help="Extract and normalize author names"):
                 rc, out = run([
                     PYTHON_BIN,
-                    str(APP_ROOT / "MDMng/normalize_authors.py")
+                    str(APP_ROOT / "metadata/normalize_authors.py")
                 ])
                 status(rc==0, "Author Normalization Complete", out)
 
@@ -709,7 +708,7 @@ elif panel == "Metadata":
             if st.button("Normalize MeSH Terms", use_container_width=True, help="Extract unique MeSH descriptors"):
                 rc, out = run([
                     PYTHON_BIN,
-                    str(APP_ROOT / "MDMng/normalize_mesh_terms.py")
+                    str(APP_ROOT / "metadata/normalize_mesh_terms.py")
                 ])
                 status(rc==0, "MeSH Normalization Complete", out)
 
@@ -719,14 +718,14 @@ elif panel == "Metadata":
             st.info("Running complete metadata management pipeline...")
             rc, out = run([
                 "bash",
-                str(APP_ROOT / "MDMng/run_full_mdmng_pipeline.sh")
+                str(APP_ROOT / "metadata/run_full_mdmng_pipeline.sh")
             ])
             status(rc==0, "Metadata Pipeline Complete", out)
 
 # ---------- Research (v0.91 - Unified Search + Review/Question Modes) ----------
 elif panel == "Research":
     from rag.llm import LLMClient
-    from rag.pipeline import build_context, make_prompt
+    from rag.pipeline import build_context, build_sciai_context, make_prompt, validate_citations
     from rag.retriever import WeavRetriever
     from research.prompts import load_prompts, save_prompts, SYSTEM_PROMPT
     # v0.91: Use unified search that searches both collections
@@ -869,29 +868,29 @@ elif panel == "Research":
             # Fetch paper metadata
             placeholders = ",".join(["%s"] * len(pmid_list))
             cur.execute(f"""
-                SELECT pmid, title, journal, year, doi, pmc_url, canonical_url, has_pmc
+                SELECT pmid, title, journal, year, doi, pmcid
                 FROM pubmed.papers
                 WHERE pmid IN ({placeholders})
             """, pmid_list)
 
             for row in cur.fetchall():
                 pmid = str(row[0])
-                # Determine fulltext URL: prefer PMC, then canonical_url, then DOI
+                doi = row[4]
+                pmcid = row[5]
+                # Determine fulltext URL: prefer PMC, then DOI
                 fulltext_url = None
-                if row[5]:  # pmc_url
-                    fulltext_url = row[5]
-                elif row[6]:  # canonical_url
-                    fulltext_url = row[6]
-                elif row[4]:  # doi
-                    fulltext_url = f"https://doi.org/{row[4]}"
+                if pmcid:
+                    fulltext_url = f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/"
+                elif doi:
+                    fulltext_url = f"https://doi.org/{doi}"
 
                 result[pmid] = {
                     'title': row[1] or 'Unknown title',
                     'journal': row[2] or '',
                     'year': row[3],
-                    'doi': row[4],
+                    'doi': doi,
                     'fulltext_url': fulltext_url,
-                    'has_pmc': row[7],
+                    'has_pmc': bool(pmcid),
                     'authors': [],  # Will be filled next
                 }
 
@@ -1389,13 +1388,15 @@ elif panel == "Research":
         st.markdown("### LLM Settings")
         col1, col2 = st.columns(2)
         with col1:
-            provider = st.selectbox("Provider", ["deepseek", "openai", "anthropic"], index=0, key="rev_provider")
+            provider = st.selectbox("Provider", ["deepseek", "openai", "anthropic", "kimi"], index=0, key="rev_provider")
             if provider == "openai":
                 default_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
             elif provider == "deepseek":
                 default_model = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+            elif provider == "kimi":
+                default_model = os.getenv("KIMI_MODEL", "moonshot-v1-8k")
             else:
-                default_model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+                default_model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
             model = st.text_input("Model", value=default_model, key="rev_model")
             max_ctx = st.slider("Max context (chars)", 5000, 50000, 20000, 500, key="rev_ctx")
         with col2:
@@ -1422,9 +1423,10 @@ elif panel == "Research":
                 # Get chunks for selected papers
                 selected_chunks = get_chunks_for_pmids(selected_pmids, paper_results)
                 if selected_chunks:
-                    ctx, sources = build_context(selected_chunks, max_chars=max_ctx)
+                    ctx, sources, valid_pmids = build_sciai_context(selected_chunks, max_chars=max_ctx)
                     st.session_state["ctx"] = ctx
                     st.session_state["sources"] = sources
+                    st.session_state["valid_pmids"] = valid_pmids
 
                     with st.spinner("Generating review..."):
                         llm = LLMClient(provider=provider, model=model)
@@ -1463,7 +1465,13 @@ Write 3-5 paragraphs. Always cite PMIDs in parentheses."""
                                 st.error(f"Error generating {section_name}: {e}")
 
                         # Store output in session state
-                        st.session_state["last_answer"] = "\n\n".join([f"## {s['name']}\n{s['content']}" for s in review_sections])
+                        full_review = "\n\n".join([f"## {s['name']}\n{s['content']}" for s in review_sections])
+
+                        # Validate citations
+                        citation_validation = validate_citations(full_review, valid_pmids)
+                        st.session_state["citation_validation"] = citation_validation
+
+                        st.session_state["last_answer"] = full_review
                         st.session_state["last_k"] = len(selected_pmids)
                         st.session_state["last_max_tokens"] = max_tokens_response
                         st.session_state["last_model"] = model
@@ -1472,7 +1480,11 @@ Write 3-5 paragraphs. Always cite PMIDs in parentheses."""
                         st.session_state["last_provider"] = provider
                         st.session_state["last_output_mode"] = "review"
                         st.session_state["last_selected_chunks"] = selected_chunks
-                        st.success("✓ Review generated!")
+
+                        # Show citation stats
+                        if citation_validation['invalid_pmids']:
+                            st.warning(f"⚠️ Found {len(citation_validation['invalid_pmids'])} citations to PMIDs not in sources: {citation_validation['invalid_pmids']}")
+                        st.success(f"✓ Review generated! ({citation_validation['citation_count']} citations, {len(citation_validation['cited_pmids'])} unique PMIDs)")
                 else:
                     st.warning("No content found for selected papers")
 
@@ -1631,7 +1643,22 @@ Write 3-5 paragraphs. Always cite PMIDs in parentheses."""
             help="Also search the Misc collection containing websites, uploaded documents, and other non-scientific sources"
         )
         if include_misc:
-            st.caption("Non-scientific sources (websites, uploads) will be included in the context")
+            misc_col1, misc_col2 = st.columns(2)
+            with misc_col1:
+                misc_max_chunks = st.slider(
+                    "Max Misc chunks",
+                    1, 20, 5,
+                    key="q_misc_max_chunks",
+                    help="Maximum number of chunks from Misc collection"
+                )
+            with misc_col2:
+                misc_min_sim = st.slider(
+                    "Misc min similarity",
+                    0.0, 1.0, 0.60, 0.05,
+                    key="q_misc_min_sim",
+                    help="Higher threshold recommended for non-scientific sources"
+                )
+            st.caption("⚠️ Non-scientific sources will be labeled as [Source:N] in context (no PMID)")
 
         st.divider()
 
@@ -1639,13 +1666,15 @@ Write 3-5 paragraphs. Always cite PMIDs in parentheses."""
         st.markdown("### LLM Settings")
         col1, col2 = st.columns(2)
         with col1:
-            provider = st.selectbox("Provider", ["deepseek", "openai", "anthropic"], index=0, key="q_provider")
+            provider = st.selectbox("Provider", ["deepseek", "openai", "anthropic", "kimi"], index=0, key="q_provider")
             if provider == "openai":
                 default_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
             elif provider == "deepseek":
                 default_model = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+            elif provider == "kimi":
+                default_model = os.getenv("KIMI_MODEL", "moonshot-v1-8k")
             else:
-                default_model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+                default_model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
             model = st.text_input("Model", value=default_model, key="q_model")
             max_ctx = st.slider("Max context (chars)", 5000, 50000, 15000, 500, key="q_ctx")
         with col2:
@@ -1676,27 +1705,52 @@ Write 3-5 paragraphs. Always cite PMIDs in parentheses."""
                             embed_model=embed_model,
                             normalize=True,
                         )
-                        misc_chunks = misc_retriever.search_chunks(question, k=final_k)
-                        # Filter by similarity and add source label
-                        misc_chunks = [c for c in misc_chunks if c.get('similarity', c.get('score', 0)) >= final_sim]
+                        # Use dedicated Misc settings (with sensible defaults if not set)
+                        misc_k = st.session_state.get("q_misc_max_chunks", 5)
+                        misc_threshold = st.session_state.get("q_misc_min_sim", 0.60)
+
+                        # Search with extra margin to allow proper filtering
+                        misc_chunks_raw = misc_retriever.search_chunks(question, k=misc_k * 3)
+
+                        # Filter by similarity threshold
+                        misc_chunks = [
+                            c for c in misc_chunks_raw
+                            if c.get('similarity', c.get('score', 0)) >= misc_threshold
+                        ][:misc_k]  # Limit to max chunks
+
+                        # Add source label and show details
                         for c in misc_chunks:
                             c['source_collection'] = 'Misc'
-                        selected_chunks.extend(misc_chunks)
+
                         if misc_chunks:
-                            st.info(f"Added {len(misc_chunks)} chunks from Misc collection")
+                            # Show what's being added with similarity scores
+                            misc_details = []
+                            for c in misc_chunks:
+                                sim = c.get('similarity', c.get('score', 0))
+                                title = c.get('title', c.get('origin_name', 'Unknown'))[:40]
+                                misc_details.append(f"• {title}... (sim: {sim:.2f})")
+                            st.info(f"Added {len(misc_chunks)} Misc chunks:\n" + "\n".join(misc_details))
+                            selected_chunks.extend(misc_chunks)
+                        else:
+                            st.caption(f"No Misc chunks above similarity threshold ({misc_threshold})")
                     except Exception as e:
                         st.warning(f"Misc collection search failed: {e}")
 
                 if selected_chunks:
-                    ctx, sources = build_context(selected_chunks, max_chars=max_ctx)
+                    ctx, sources, valid_pmids = build_sciai_context(selected_chunks, max_chars=max_ctx)
                     st.session_state["ctx"] = ctx
                     st.session_state["sources"] = sources
+                    st.session_state["valid_pmids"] = valid_pmids
 
                     with st.spinner("Analyzing research and generating answer..."):
                         full_prompt = f"{SYSTEM_PROMPT}\n\n{make_prompt(question, ctx)}"
                         llm = LLMClient(provider=provider, model=model)
                         try:
                             out = llm.chat(full_prompt, temperature=temp, max_tokens=max_tokens_response)
+
+                            # Validate citations
+                            citation_validation = validate_citations(out, valid_pmids)
+                            st.session_state["citation_validation"] = citation_validation
 
                             # Store output in session state
                             st.session_state["last_answer"] = out
@@ -1708,7 +1762,11 @@ Write 3-5 paragraphs. Always cite PMIDs in parentheses."""
                             st.session_state["last_provider"] = provider
                             st.session_state["last_output_mode"] = "question"
                             st.session_state["last_selected_chunks"] = selected_chunks
-                            st.success("✓ Answer generated!")
+
+                            # Show citation stats
+                            if citation_validation['invalid_pmids']:
+                                st.warning(f"⚠️ Found {len(citation_validation['invalid_pmids'])} citations to PMIDs not in sources: {citation_validation['invalid_pmids']}")
+                            st.success(f"✓ Answer generated! ({citation_validation['citation_count']} citations, {len(citation_validation['cited_pmids'])} unique PMIDs)")
 
                         except Exception as exc:
                             st.error(f"LLM error: {exc}")
@@ -1922,7 +1980,7 @@ elif panel == "Statistics":
                         st.caption(f"Properties: {', '.join(props[:5])}{'...' if len(props) > 5 else ''}")
                 else:
                     st.warning(f"Collection **{METADATA_COLLECTION}** not found")
-                    st.caption("Run: `python MDMng/metadata_vectorization.py --limit 25000`")
+                    st.caption("Run: `python metadata/metadata_vectorization.py --limit 25000`")
 
             # Fulltext Collection Card
             with col_full:

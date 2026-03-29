@@ -11,6 +11,7 @@ class LLMClient:
       - OpenAI    (base_url https://api.openai.com/v1, key OPENAI_API_KEY)
       - DeepSeek  (base_url https://api.deepseek.com/v1, key DEEPSEEK_API_KEY)
       - Anthropic (key ANTHROPIC_API_KEY)
+      - KIMI      (base_url https://api.moonshot.ai/v1, key KIMI_API_KEY)
     """
 
     def __init__(self,
@@ -36,13 +37,24 @@ class LLMClient:
             self.use_anthropic = False
         elif prov == "anthropic":
             api_key = api_key or os.getenv("ANTHROPIC_API_KEY", "")
-            model = model or os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+            model = model or os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
             try:
                 from anthropic import Anthropic
                 self.client = Anthropic(api_key=api_key, timeout=timeout)
                 self.use_anthropic = True
             except ImportError:
                 raise RuntimeError("anthropic package not installed. Run: pip install anthropic")
+        elif prov == "kimi":
+            api_key = (api_key or os.getenv("KIMI_API_KEY", "")).strip()
+            base_url = base_url or os.getenv("KIMI_API_BASE", "https://api.moonshot.ai/v1")
+            model = model or os.getenv("KIMI_MODEL", "moonshot-v1-8k")
+            if not api_key or api_key == "your_kimi_api_key_here":
+                raise RuntimeError(
+                    "KIMI_API_KEY not set or is still the placeholder value. "
+                    "Please set your actual KIMI API key in the .env file: KIMI_API_KEY=your_actual_key"
+                )
+            self.client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout)
+            self.use_anthropic = False
         else:
             raise ValueError(f"Unknown provider: {provider}")
 
@@ -74,3 +86,23 @@ class LLMClient:
                 max_tokens=max_tokens,
             )
             return resp.choices[0].message.content
+
+    def test_connection(self) -> Dict[str, str]:
+        """Test the API connection and return status info."""
+        try:
+            # Send a simple test message
+            test_prompt = "Say 'OK' and nothing else."
+            response = self.chat(test_prompt, temperature=0, max_tokens=10)
+            return {
+                'status': 'success',
+                'provider': self.provider,
+                'model': self.model,
+                'response': response.strip() if response else 'Empty response'
+            }
+        except Exception as e:
+            return {
+                'status': 'error',
+                'provider': self.provider,
+                'model': self.model,
+                'error': f"{type(e).__name__}: {str(e)}"
+            }

@@ -16,12 +16,14 @@ from typing import List, Dict, Any, Optional
 from pathlib import Path
 
 from .models import (
-    FulltextCandidate, 
-    DownloadResult, 
+    FulltextCandidate,
+    DownloadResult,
     ClassificationResult,
     PaperAcquisitionResult,
     CandidateState,
+    ContentKind,
 )
+from .landing_extractor import LandingPageExtractor
 from .strategies.base import DiscoveryStrategy
 
 
@@ -41,27 +43,30 @@ class FulltextCoordinator:
         strategies: List[DiscoveryStrategy],
         downloader,  # Will be FulltextDownloader instance
         classifier,  # Will be ContentClassifier instance
+        landing_extractor: Optional[LandingPageExtractor] = None,
         max_candidates_per_paper: int = 10,
         max_strategies_per_paper: int = 5,
     ):
         """
         Initialize coordinator.
-        
+
         Args:
             strategies: List of discovery strategies (will be sorted by priority)
             downloader: Downloader instance
             classifier: Classifier instance
+            landing_extractor: Optional extractor for PDF URLs from landing pages
             max_candidates_per_paper: Stop after trying this many URLs
             max_strategies_per_paper: Stop after trying this many strategies
         """
         self.strategies = sorted(strategies, key=lambda s: s.priority, reverse=True)
         self.downloader = downloader
         self.classifier = classifier
+        self.landing_extractor = landing_extractor or LandingPageExtractor()
         self.max_candidates_per_paper = max_candidates_per_paper
         self.max_strategies_per_paper = max_strategies_per_paper
-        
+
         self.logger = logging.getLogger(__name__)
-        
+
         # Statistics
         self.stats = {
             "papers_processed": 0,
@@ -69,6 +74,8 @@ class FulltextCoordinator:
             "papers_failed": 0,
             "candidates_tried": 0,
             "candidates_succeeded": 0,
+            "landing_extractions": 0,
+            "landing_extraction_successes": 0,
         }
     
     def process_paper(self, paper: Dict[str, Any]) -> PaperAcquisitionResult:
@@ -160,29 +167,60 @@ class FulltextCoordinator:
                     download_result.path,
                     download_result.content_type
                 )
-                
-                # Learn from success
-                strategy = self._get_strategy_by_source(candidate.source)
-                if strategy:
-                    strategy.learn_from_success(paper, candidate.url)
-                
-                # Success!
-                self.stats["papers_succeeded"] += 1
-                self.stats["candidates_succeeded"] += 1
 
-                return PaperAcquisitionResult(
-                    paper_id=paper_id,
-                    success=True,
-                    kind=classification.kind,
-                    path=download_result.path,
-                    source=candidate.source,
-                    url=candidate.url,
-                    sha256=download_result.sha256,
-                    content_type=download_result.content_type,
-                    bytes=download_result.bytes,
-                    candidates_tried=candidates_tried,
-                    strategies_used=len(strategies_used),
-                )
+                # Only accept actual fulltext, not landing pages or paywalls
+                if classification.kind in (ContentKind.FULLTEXT_PDF, ContentKind.FULLTEXT_HTML):
+                    # Learn from success
+                    strategy = self._get_strategy_by_source(candidate.source)
+                    if strategy:
+                        strategy.learn_from_success(paper, candidate.url)
+
+                    # Real success!
+                    self.stats["papers_succeeded"] += 1
+                    self.stats["candidates_succeeded"] += 1
+
+                    return PaperAcquisitionResult(
+                        paper_id=paper_id,
+                        success=True,
+                        kind=classification.kind,
+                        path=download_result.path,
+                        source=candidate.source,
+                        url=candidate.url,
+                        sha256=download_result.sha256,
+                        content_type=download_result.content_type,
+                        bytes=download_result.bytes,
+                        candidates_tried=candidates_tried,
+                        strategies_used=len(strategies_used),
+                    )
+                elif classification.kind == ContentKind.LANDING:
+                    # Try to extract fulltext URL from the landing page
+                    self.logger.info(
+                        f"Paper {paper_id}: Downloaded from {candidate.source} "
+                        f"classified as landing — attempting PDF extraction"
+                    )
+                    extracted_result = self._try_landing_extraction(
+                        paper, download_result, candidate, candidates_tried
+                    )
+                    if extracted_result and extracted_result.success:
+                        self.stats["papers_succeeded"] += 1
+                        self.stats["candidates_succeeded"] += 1
+                        return extracted_result
+
+                    # Extraction failed, continue to next candidate
+                    strategy = self._get_strategy_by_source(candidate.source)
+                    if strategy:
+                        strategy.learn_from_failure(paper, "landing_page")
+                    continue
+                else:
+                    # Downloaded something but it's not fulltext (paywall, scan, etc.)
+                    self.logger.info(
+                        f"Paper {paper_id}: Downloaded from {candidate.source} "
+                        f"but classified as {classification.kind.value} — trying next candidate"
+                    )
+                    strategy = self._get_strategy_by_source(candidate.source)
+                    if strategy:
+                        strategy.learn_from_failure(paper, "landing_page")
+                    continue
             
             # Download failed
             else:
@@ -268,6 +306,66 @@ class FulltextCoordinator:
         
         return stats
     
+    def _try_landing_extraction(
+        self,
+        paper: Dict[str, Any],
+        download_result: DownloadResult,
+        original_candidate: FulltextCandidate,
+        candidates_tried: int,
+    ) -> Optional[PaperAcquisitionResult]:
+        """
+        Try to extract a fulltext URL from a downloaded landing page,
+        then download and classify the extracted URL.
+
+        Returns:
+            PaperAcquisitionResult if extraction + download succeeded, else None
+        """
+        self.stats["landing_extractions"] += 1
+
+        html_content = LandingPageExtractor.read_html_file(download_result.path)
+        if not html_content:
+            return None
+
+        extracted = self.landing_extractor.extract(
+            html_content, original_candidate.url, paper["paper_id"]
+        )
+        if not extracted:
+            self.logger.debug(
+                f"Paper {paper['paper_id']}: No URLs extracted from landing page"
+            )
+            return None
+
+        # Try each extracted candidate (limit to 3)
+        for ext_candidate in extracted[:3]:
+            self.logger.info(
+                f"Paper {paper['paper_id']}: Trying extracted URL from landing: "
+                f"{ext_candidate.source} -> {ext_candidate.url}"
+            )
+            ext_download = self.downloader.download(ext_candidate)
+            if not ext_download.success:
+                continue
+
+            ext_class = self.classifier.classify(
+                ext_download.path, ext_download.content_type
+            )
+            if ext_class.kind in (ContentKind.FULLTEXT_PDF, ContentKind.FULLTEXT_HTML):
+                self.stats["landing_extraction_successes"] += 1
+                return PaperAcquisitionResult(
+                    paper_id=paper["paper_id"],
+                    success=True,
+                    kind=ext_class.kind,
+                    path=ext_download.path,
+                    source=ext_candidate.source,
+                    url=ext_candidate.url,
+                    sha256=ext_download.sha256,
+                    content_type=ext_download.content_type,
+                    bytes=ext_download.bytes,
+                    candidates_tried=candidates_tried,
+                    strategies_used=0,
+                )
+
+        return None
+
     def _get_strategy_by_source(self, source: str) -> Optional[DiscoveryStrategy]:
         """Get strategy by source name (for learning)"""
         # Source names like "pmc_pdf", "unpaywall", etc.

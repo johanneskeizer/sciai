@@ -110,9 +110,12 @@ class WeavRetriever:
                 similarity = None
 
                 if score is not None and score > 0:
-                    # Hybrid search: score is relevance (higher=better)
-                    # Normalize: scores typically range 0-2+, cap at 1.0
-                    similarity = min(1.0, score)
+                    # Hybrid search: score is relevance (higher=better, 0-1 range)
+                    similarity = score
+                elif distance is not None:
+                    # Pure vector search: convert distance to similarity
+                    # Cosine distance: 0=identical, 2=opposite
+                    similarity = max(0.0, 1.0 - distance)
                 elif certainty is not None and certainty > 0:
                     # Some Weaviate versions return certainty (0-1 range)
                     similarity = certainty

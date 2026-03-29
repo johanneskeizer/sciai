@@ -140,7 +140,7 @@ class PublisherStrategy(PatternBasedStrategy):
     This strategy constructs URLs based on publisher and DOI.
     """
     name = "publishers"
-    priority = 6  # Lower than structured APIs
+    priority = 9  # Lower than structured APIs
     cost = "free"
     
     # Publisher URL patterns
@@ -220,20 +220,29 @@ class PublisherStrategy(PatternBasedStrategy):
     def discover(self, paper: Dict[str, Any]) -> List[FulltextCandidate]:
         """Construct publisher URLs"""
         candidates = []
-        
+
         publisher = self._identify_publisher(paper)
         if not publisher:
             return candidates
-        
+
         doi = paper.get("doi")
         if not doi:
             return candidates
-        
+
         patterns = self.PUBLISHER_PATTERNS.get(publisher, {})
-        
+
+        # Build template variables — most publishers use {doi},
+        # but Nature uses {article_id} extracted from the DOI
+        template_vars = {"doi": doi}
+        if publisher == "nature":
+            # Nature DOI: "10.1038/s41586-025-10059-1"
+            # Article ID: "s41586-025-10059-1" (everything after the slash)
+            parts = doi.split("/", 1)
+            template_vars["article_id"] = parts[1] if len(parts) > 1 else doi
+
         # Try PDF pattern if available
         if "pdf" in patterns:
-            pdf_url = self._construct_url(patterns["pdf"], doi=doi)
+            pdf_url = self._construct_url(patterns["pdf"], **template_vars)
             if pdf_url:
                 candidates.append(FulltextCandidate(
                     paper_id=paper["paper_id"],
@@ -243,10 +252,10 @@ class PublisherStrategy(PatternBasedStrategy):
                     confidence=0.60,
                     metadata={"publisher": publisher}
                 ))
-        
+
         # Try DOI landing page
         if "doi" in patterns:
-            landing_url = self._construct_url(patterns["doi"], doi=doi)
+            landing_url = self._construct_url(patterns["doi"], **template_vars)
             if landing_url:
                 candidates.append(FulltextCandidate(
                     paper_id=paper["paper_id"],
@@ -256,7 +265,7 @@ class PublisherStrategy(PatternBasedStrategy):
                     confidence=0.50,
                     metadata={"publisher": publisher}
                 ))
-        
+
         return candidates
     
     def _identify_publisher(self, paper: Dict[str, Any]) -> Optional[str]:

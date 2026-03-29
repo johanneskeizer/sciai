@@ -95,7 +95,7 @@ def main():
     )
 
     classifier = ContentClassifier(
-        html_min_length=5000,
+        html_min_length=30000,
         pdf_min_length=200,
         use_pdftotext=True,
     )
@@ -117,7 +117,7 @@ def main():
         .with_classifier(classifier)
         .with_config(
             max_candidates_per_paper=10,
-            max_strategies_per_paper=5,
+            max_strategies_per_paper=8,
         )
         .build()
     )
@@ -184,8 +184,10 @@ def main():
     logger.info("Starting fulltext acquisition...")
     all_results = []
 
-    # Create mapping from paper_id to pmid for database inserts
+    # Create mappings from paper_id for database inserts
     paper_id_to_pmid = {p["paper_id"]: p["pmid"] for p in papers}
+    paper_id_to_doi = {p["paper_id"]: p.get("doi") for p in papers}
+    paper_id_to_pmcid = {p["paper_id"]: p.get("pmc_id") for p in papers}
 
     for i in range(0, len(papers), args.batch_size):
         batch = papers[i:i + args.batch_size]
@@ -202,13 +204,17 @@ def main():
                     for result in results:
                         if result.success:
                             pmid = paper_id_to_pmid.get(result.paper_id)
+                            doi = paper_id_to_doi.get(result.paper_id)
+                            pmcid = paper_id_to_pmcid.get(result.paper_id)
                             cur.execute("""
                                 INSERT INTO ops.fulltexts
-                                (paper_id, pmid, kind, path, url, source, sha256, content_type, bytes, updated_at)
-                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+                                (paper_id, pmid, doi, pmcid, kind, path, url, source, sha256, content_type, bytes, updated_at)
+                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
                                 ON CONFLICT (paper_id)
                                 DO UPDATE SET
                                     pmid = EXCLUDED.pmid,
+                                    doi = COALESCE(EXCLUDED.doi, ops.fulltexts.doi),
+                                    pmcid = COALESCE(EXCLUDED.pmcid, ops.fulltexts.pmcid),
                                     kind = EXCLUDED.kind,
                                     path = EXCLUDED.path,
                                     url = EXCLUDED.url,
@@ -220,6 +226,8 @@ def main():
                             """, (
                                 result.paper_id,
                                 pmid,
+                                doi,
+                                pmcid,
                                 result.kind.value,
                                 str(result.path),
                                 result.url,

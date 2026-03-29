@@ -20,18 +20,22 @@ from typing import Dict, List, Tuple, Optional
 import textwrap
 
 PROMPT_TMPL = textwrap.dedent("""
-You are a concious and critical scientific assistant. Use all the knowledge you can
-gather from the LLM which you are querying but connect this
-with the context provided below from a collection of scientific papers with chunk tags like [C:{{chunk_id}}].
-If unsure, say so. If you find contradictions, name them.
+You are a rigorous scientific assistant analyzing research papers. Each excerpt below is labeled with its PMID (PubMed identifier).
+
+CITATION RULES (MANDATORY):
+1. When referencing information from a source, cite it as (PMID: XXXXXXXX)
+2. ONLY cite PMIDs that appear in the provided excerpts below
+3. NEVER invent, guess, or hallucinate PMID numbers
+4. If you cannot find a source for a claim, either do not make the claim or clearly state it comes from general knowledge
+5. Every factual statement derived from the excerpts MUST have a citation
 
 Question:
 {question}
 
-Context:
+Research Excerpts (cite using PMID):
 {context}
 
-Answer (with citations):
+Answer (with PMID citations):
 """)
 
 
@@ -99,9 +103,15 @@ def _fetch_paper_metadata(paper_ids: List[int]) -> Dict[int, dict]:
         return {}
 
 
-def build_sciai_context(chunks: List[dict], max_chars: int = 15000) -> Tuple[str, List[dict]]:
+def fetch_paper_metadata_by_pmid(pmids: List[str]) -> Dict[str, dict]:
+    """Deprecated: use ui.components.fetch_paper_metadata_as_dict instead."""
+    from ui.components import fetch_paper_metadata_as_dict
+    return fetch_paper_metadata_as_dict(pmids)
+
+
+def build_sciai_context(chunks: List[dict], max_chars: int = 15000) -> Tuple[str, List[dict], set]:
     """
-    Build context from SciAI paper chunks.
+    Build context from SciAI paper chunks with PMID-based citation tags.
 
     Expected chunk properties:
     - paper_id: int (required)
@@ -110,7 +120,7 @@ def build_sciai_context(chunks: List[dict], max_chars: int = 15000) -> Tuple[str
     - pmid, title, journal, etc. (optional, fetched from DB if missing)
 
     Returns:
-        Tuple of (context_string, sources_list)
+        Tuple of (context_string, sources_list, valid_pmids_set)
     """
     parts = []
 
@@ -119,27 +129,43 @@ def build_sciai_context(chunks: List[dict], max_chars: int = 15000) -> Tuple[str
     paper_meta = _fetch_paper_metadata(paper_ids)
 
     papers_used = {}
+    valid_pmids = set()
+
     for idx, o in enumerate(chunks):
         paper_id = int(o.get("paper_id")) if o.get("paper_id") else None
 
-        # Create tag
-        chunk_id = o.get("chunk_id")
-        tag = f"C:{chunk_id}" if chunk_id is not None else f"[{idx+1}]"
+        # Get PMID from metadata or chunk
+        pmid = None
+        if paper_id and paper_id in paper_meta:
+            pmid = paper_meta[paper_id].get('pmid')
+        if not pmid:
+            pmid = o.get("pmid")
+
+        # Create tag with PMID (not chunk_id!)
+        if pmid:
+            tag = f"PMID:{pmid}"
+            valid_pmids.add(str(pmid))
+        else:
+            # Fallback for chunks without PMID
+            tag = f"Source:{idx+1}"
 
         txt = (o.get("text") or "").strip()
-        parts.append(f"[{tag}] {txt}")
+        similarity = o.get("similarity", o.get("score", 0))
+
+        # Format with clear PMID label
+        parts.append(f"--- [{tag}] (relevance: {similarity:.2f}) ---\n{txt}")
 
         if paper_id and paper_id not in papers_used:
             papers_used[paper_id] = paper_meta.get(paper_id, {
                 'paper_id': paper_id,
-                'pmid': o.get("pmid", ""),
+                'pmid': pmid or "",
                 'title': o.get("title", "Unknown title"),
                 'journal': o.get("journal", ""),
                 'year': None,
                 'authors': "Unknown authors"
             })
 
-    ctx = "\n\n---\n\n".join(parts)
+    ctx = "\n\n".join(parts)
     if len(ctx) > max_chars:
         ctx = ctx[:max_chars] + "\n\n...[truncated]..."
 
@@ -148,7 +174,7 @@ def build_sciai_context(chunks: List[dict], max_chars: int = 15000) -> Tuple[str
     for paper_id, meta in papers_used.items():
         sources.append(_format_citation(meta))
 
-    return ctx, sources
+    return ctx, sources, valid_pmids
 
 
 def _format_citation(meta: dict) -> dict:
@@ -256,7 +282,7 @@ def build_context(
     app: Optional[str] = None
 ) -> Tuple[str, List[dict]]:
     """
-    Build context from chunks.
+    Build context from chunks (backwards-compatible wrapper).
 
     Args:
         chunks: List of chunk dictionaries from Weaviate
@@ -265,13 +291,15 @@ def build_context(
 
     Returns:
         Tuple of (context_string, sources_list)
+        Note: For SciAI, use build_sciai_context() directly to get valid_pmids set
 
     Note:
         Prefer using build_sciai_context() or build_pa_context() directly
         for explicit app-specific behavior.
     """
     if app == "sciai":
-        return build_sciai_context(chunks, max_chars)
+        ctx, sources, _valid_pmids = build_sciai_context(chunks, max_chars)
+        return ctx, sources
     elif app == "pa":
         return build_pa_context(chunks, max_chars)
 
@@ -279,9 +307,82 @@ def build_context(
     is_sciai = any(o.get("paper_id") for o in chunks)
 
     if is_sciai:
-        return build_sciai_context(chunks, max_chars)
+        ctx, sources, _valid_pmids = build_sciai_context(chunks, max_chars)
+        return ctx, sources
     else:
         return build_pa_context(chunks, max_chars)
+
+
+# ============================================================================
+# Citation Validation
+# ============================================================================
+
+import re
+
+def validate_citations(llm_response: str, valid_pmids: set) -> dict:
+    """
+    Validate that all citations in the response are from the provided context.
+
+    Args:
+        llm_response: The LLM's response text
+        valid_pmids: Set of PMIDs that were provided in the context
+
+    Returns:
+        {
+            'valid': bool - True if all citations are valid,
+            'cited_pmids': set of PMIDs cited in response,
+            'invalid_pmids': set of cited PMIDs not in context,
+            'uncited_pmids': set of context PMIDs not cited,
+            'citation_count': int
+        }
+    """
+    # Extract all PMID citations from response
+    # Handles formats: (PMID: 12345678), (PMID:12345678), PMID: 12345678
+    pattern = r'PMID:?\s*(\d{7,8})'
+    cited = set(re.findall(pattern, llm_response))
+
+    # Normalize valid_pmids to strings
+    valid_pmids_str = {str(p) for p in valid_pmids}
+
+    invalid = cited - valid_pmids_str
+    uncited = valid_pmids_str - cited
+
+    return {
+        'valid': len(invalid) == 0,
+        'cited_pmids': cited,
+        'invalid_pmids': invalid,
+        'uncited_pmids': uncited,
+        'citation_count': len(cited)
+    }
+
+
+def process_llm_response(response: str, valid_pmids: set) -> dict:
+    """
+    Process and validate LLM response for citation integrity.
+
+    Args:
+        response: The LLM's response text
+        valid_pmids: Set of PMIDs that were provided in the context
+
+    Returns:
+        {
+            'response': str - The response (possibly with warnings appended),
+            'validation': dict - Citation validation results,
+            'warning': str or None - Warning message if invalid citations found
+        }
+    """
+    validation = validate_citations(response, valid_pmids)
+
+    warning = None
+    if not validation['valid']:
+        warning = f"⚠️ **Citation Warning**: The following PMIDs were cited but not found in the provided sources: {validation['invalid_pmids']}"
+        print(f"WARNING: Response contains invalid citations: {validation['invalid_pmids']}")
+
+    return {
+        'response': response,
+        'validation': validation,
+        'warning': warning
+    }
 
 
 def make_prompt(question: str, ctx: str) -> str:

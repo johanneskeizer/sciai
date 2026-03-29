@@ -36,6 +36,7 @@ __version__ = "0.1.0"
 from .coordinator import FulltextCoordinator, FulltextCoordinatorBuilder
 from .downloader import FulltextDownloader
 from .classifier import ContentClassifier
+from .landing_extractor import LandingPageExtractor
 
 # Data models
 from .models import (
@@ -65,6 +66,7 @@ __all__ = [
     "FulltextCoordinatorBuilder",
     "FulltextDownloader",
     "ContentClassifier",
+    "LandingPageExtractor",
     
     # Models
     "FulltextCandidate",

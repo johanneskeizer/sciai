@@ -92,6 +92,7 @@ class LLMConf:
     primary_provider: str = os.getenv("PRIMARY_LLM_PROVIDER", "deepseek")
     deepseek_api_key: str = os.getenv("DEEPSEEK_API_KEY", "")
     anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")
+    kimi_api_key: str = os.getenv("KIMI_API_KEY", "")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")  # Legacy/optional
 
 

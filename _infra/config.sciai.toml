@@ -65,9 +65,9 @@ embedding_dim = 768
 embedding_device = "cuda"  # or "cpu"
 
 # LLM settings
-llm_default = "deepseek"  # or "openai", "anthropic"
+llm_default = "deepseek"  # or "openai", "anthropic";,"kimi"
 llm_temperature = 0.1
-llm_max_tokens = 4000
+llm_max_tokens = 7000
 
 # Classification model (for fulltext classification)
 classifier_model = "distilbert-base-uncased"  # TODO: specify actual model

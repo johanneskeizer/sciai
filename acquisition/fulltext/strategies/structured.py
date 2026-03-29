@@ -29,38 +29,44 @@ logger = logging.getLogger(__name__)
 class PMCStrategy(PatternBasedStrategy):
     """
     PubMed Central strategy - highest reliability for PMC papers.
-    
+
     PMC is the gold standard for biomedical open access content.
     If a paper is in PMC, we should get it from there.
+
+    Note: NCBI's main PMC viewer (ncbi.nlm.nih.gov/pmc/articles/...)
+    now requires a JavaScript Proof-of-Work challenge, making it
+    inaccessible to plain HTTP clients. We use Europe PMC's render
+    API as the primary endpoint, which returns PDFs directly.
     """
     name = "pmc"
     priority = 10  # Highest priority
     cost = "free"
-    
+
     def _get_patterns(self) -> Dict[str, str]:
         return {
-            "pdf": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC{pmc_id}/pdf/",
-            "xml": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC{pmc_id}/",
+            # Europe PMC render API - direct PDF, no PoW challenge
+            "europepmc_pdf": "https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC{pmc_id}&blobtype=pdf",
+            # NCBI OA web service - returns FTP/HTTP links for OA subset
             "oa_api": "https://www.ncbi.nlm.nih.gov/pmc/utils/oa/oa.fcgi?id=PMC{pmc_id}",
         }
-    
+
     def can_handle(self, paper: Dict[str, Any]) -> bool:
         """Can handle if paper has PMC ID"""
         return bool(paper.get("pmc_id") or paper.get("pmcid"))
-    
+
     def discover(self, paper: Dict[str, Any]) -> List[FulltextCandidate]:
         """Generate PMC URLs"""
         candidates = []
-        
+
         pmc_id = paper.get("pmc_id") or paper.get("pmcid")
         if not pmc_id:
             return candidates
-        
+
         # Clean PMC ID (remove 'PMC' prefix if present)
         pmc_id = pmc_id.replace("PMC", "")
-        
-        # PDF version - highest priority
-        pdf_url = self._construct_url(self.patterns["pdf"], pmc_id=pmc_id)
+
+        # Europe PMC PDF - primary endpoint, direct download
+        pdf_url = self._construct_url(self.patterns["europepmc_pdf"], pmc_id=pmc_id)
         if pdf_url:
             candidates.append(FulltextCandidate(
                 paper_id=paper["paper_id"],
@@ -70,19 +76,7 @@ class PMCStrategy(PatternBasedStrategy):
                 confidence=0.95,
                 metadata={"pmc_id": pmc_id}
             ))
-        
-        # HTML version - also high quality
-        html_url = self._construct_url(self.patterns["xml"], pmc_id=pmc_id)
-        if html_url:
-            candidates.append(FulltextCandidate(
-                paper_id=paper["paper_id"],
-                url=html_url,
-                source="pmc_html",
-                priority=9,
-                confidence=0.90,
-                metadata={"pmc_id": pmc_id}
-            ))
-        
+
         return candidates
 
 

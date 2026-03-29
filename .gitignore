@@ -30,6 +30,8 @@ buffer/
 tmp/
 aarchive/
 _documents
+__unused
+
 
 
 # OS

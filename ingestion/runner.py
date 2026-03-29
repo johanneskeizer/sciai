@@ -14,12 +14,15 @@ CLI contract (one line near the end):
 """
 
 from __future__ import annotations
+import logging
 import warnings
 from _infra.config import load_settings
 import os
 import sys
 import time
 import argparse
+
+logger = logging.getLogger(__name__)
 from dataclasses import dataclass, field
 from typing import List, Dict, Tuple
 
@@ -114,7 +117,9 @@ def get_embedder(model_name: str, normalize: bool = True):
         import torch
         device = "cuda" if torch.cuda.is_available() else "cpu"
         model = SentenceTransformer(model_name, device=device)
-        
+        model.max_seq_length = 512
+        logger.info("Embedding model max_seq_length set to 512")
+
         def _encode(texts: List[str]) -> List[List[float]]:
             try:
                 import torch
@@ -137,22 +142,28 @@ def get_embedder(model_name: str, normalize: bool = True):
                 return _encode(ts)
         return _Embedder()
     except Exception as e:
-        # Fallback: deterministic stub so pipeline still runs
-        dim = int(os.getenv("EMBEDDING_MODEL_DIM", "768"))
-        def stub(texts: List[str]) -> List[List[float]]:
-            out = []
-            for t in texts:
-                v = [0.0] * dim
-                h = abs(hash(t)) % (10**9)
-                v[0] = (h % 97) / 97.0
-                v[dim//2] = (h % 193) / 193.0
-                v[-1] = (h % 389) / 389.0
-                out.append(v)
-            return out
-        class _Stub:
-            def encode(self, ts: List[str]) -> List[List[float]]:
-                return stub(ts)
-        return _Stub()
+        if os.getenv("ALLOW_STUB_EMBEDDER") == "1":
+            logger.warning("ALLOW_STUB_EMBEDDER=1: using deterministic stub embedder (TESTING ONLY)")
+            dim = int(os.getenv("EMBEDDING_MODEL_DIM", "768"))
+            def stub(texts: List[str]) -> List[List[float]]:
+                out = []
+                for t in texts:
+                    v = [0.0] * dim
+                    h = abs(hash(t)) % (10**9)
+                    v[0] = (h % 97) / 97.0
+                    v[dim//2] = (h % 193) / 193.0
+                    v[-1] = (h % 389) / 389.0
+                    out.append(v)
+                return out
+            class _Stub:
+                def encode(self, ts: List[str]) -> List[List[float]]:
+                    return stub(ts)
+            return _Stub()
+        logger.error("Failed to load embedding model '%s': %s", model_name, e)
+        raise RuntimeError(
+            f"Embedding model '{model_name}' failed to load: {e}. "
+            f"Set ALLOW_STUB_EMBEDDER=1 to use a deterministic stub for testing."
+        ) from e
 
 
 # ===================== Metrics =====================
@@ -199,7 +210,7 @@ def select_files_needing_chunks(conn, limit: int) -> List[Tuple[int, str]]:
             FROM docs.files f
             WHERE f.path IS NOT NULL
               AND f.bytes > 15000
-              AND (f.status IS NULL OR f.status NOT IN ('unchunkable', 'error_read', 'error_extract', 'misnamed_pdf'))
+              AND (f.status IS NULL OR f.status NOT IN ('unchunkable', 'error_read', 'error_extract', 'misnamed_pdf', 'landing_page_pending'))
               AND NOT EXISTS (
                   SELECT 1 FROM ops.chunks c WHERE c.paper_id = f.paper_id::bigint
               )
@@ -215,7 +226,7 @@ def mark_file_unchunkable(conn, paper_id: int, reason: str = 'unchunkable') -> N
         cur.execute("""
             UPDATE docs.files 
             SET status = %s 
-            WHERE paper_id = %s::varchar
+            WHERE paper_id = %s
         """, (reason, paper_id))
 
 

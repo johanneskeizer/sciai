@@ -58,12 +58,12 @@ def main(limit=10000):
                 sha256,
                 content_type,
                 bytes,
-                COALESCE(origin_url, url) as origin_url,
-                license
+                COALESCE(origin_url, url) as origin_url
             FROM ops.fulltexts
             WHERE (imported IS NOT TRUE OR imported IS NULL)
               AND path IS NOT NULL
-              AND bytes >15000
+              AND bytes > 15000
+              AND kind IN ('fulltext_pdf', 'fulltext_html')
             ORDER BY paper_id
             LIMIT %s
         """, (limit,))
@@ -84,43 +84,52 @@ def main(limit=10000):
                     r["bytes"],
                     "pubmed",
                     r["origin_url"],
-                    r["license"],
                 )
             )
+
+        actually_imported = []
+        skipped_collision = []
 
         with conn.cursor() as w:
-            for pid, path, sha256, content_type, nbytes, source, origin_url, license in insert_rows:
+            for pid, path, sha256, content_type, nbytes, source, origin_url in insert_rows:
                 w.execute(
                     """
-                    INSERT INTO docs.files (paper_id, path, sha256, content_type, bytes, source, origin_url, license)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    INSERT INTO docs.files (paper_id, path, sha256, content_type, bytes, source, origin_url)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (sha256) DO NOTHING
+                    RETURNING paper_id
                     """,
-                    (
-                        pid,
-                        path,
-                        sha256,
-                        content_type,
-                        nbytes,
-                        source,
-                        origin_url,
-                        license,
-                    ),
+                    (pid, path, sha256, content_type, nbytes, source, origin_url),
+                )
+                result = w.fetchone()
+                if result:
+                    actually_imported.append(int(pid))
+                else:
+                    skipped_collision.append(int(pid))
+
+            # Only mark papers that actually made it into docs.files
+            if actually_imported:
+                w.executemany(
+                    """
+                    UPDATE ops.fulltexts
+                       SET imported = TRUE, imported_at = now()
+                     WHERE paper_id = %s
+                    """,
+                    [(pid,) for pid in actually_imported],
                 )
 
-            # Mark imported
-            paper_ids = [(int(r["paper_id"]),) for r in rows]
-            w.executemany(
-                """
-                UPDATE ops.fulltexts
-                   SET imported = TRUE, imported_at = now()
-                 WHERE paper_id = %s
-                """,
-                paper_ids,
-            )
+            # Mark collisions distinctly so they can be investigated
+            if skipped_collision:
+                w.executemany(
+                    """
+                    UPDATE ops.fulltexts
+                       SET imported = FALSE
+                     WHERE paper_id = %s
+                    """,
+                    [(pid,) for pid in skipped_collision],
+                )
 
-        conn.commit()
-        print(f"IMPORTED files={len(rows)}")
+            conn.commit()
+            print(f"IMPORTED files={len(actually_imported)} skipped_sha256_collision={len(skipped_collision)}")
 
-if __name__ == "__main__":
-    main()
+if __name__ == "__main__":    main()
